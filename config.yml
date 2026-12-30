@@ -1,0 +1,28 @@
+gitdiagram:
+  base_url: "https://gitdiagram.com"
+  utm_source: "readme"
+  utm_medium: "picture"
+  heading: "## 🏗️ Architecture"
+  start_marker: "<!-- GITDIAGRAM:START -->"
+  end_marker: "<!-- GITDIAGRAM:END -->"
+  disable_marker: "<!-- GITDIAGRAM:DISABLE -->"
+  request_timeout_seconds: 15
+  verify_diagram_image: true
+
+github:
+  commit_message: "docs: add interactive GitDiagram architecture preview"
+  pr_branch_prefix: "docs/gitdiagram-preview"
+  pr_title: "docs: add interactive GitDiagram architecture preview"
+  include_forks: false
+  include_archived: false
+  include_disabled: false
+  include_private: false
+  include_empty: false
+  max_retries: 3
+  retry_backoff_seconds: 2.0
+
+exclusions:
+  # Exact repository names (e.g. "my-repo") or full names ("owner/my-repo")
+  repositories: []
+  # Optional regex patterns matched against repository name
+  patterns: []

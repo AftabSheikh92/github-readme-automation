@@ -1,0 +1,58 @@
+name: GitDiagram README Sync
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Run in dry-run mode without modifying repositories"
+        required: false
+        type: boolean
+        default: false
+      target_repo:
+        description: "Optional single repository (owner/repo) to process"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gitdiagram-readme-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync GitDiagram Architecture Previews
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout automation repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+
+      - name: Run GitDiagram README sync
+        env:
+          GH_TOKEN: ${{ secrets.GH_AUTOMATION_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          TARGET_REPO: ${{ inputs.target_repo }}
+        run: |
+          ARGS="--config config.yml --summary-md $GITHUB_STEP_SUMMARY"
+          if [ "$DRY_RUN" = "true" ]; then
+            ARGS="$ARGS --dry-run"
+          fi
+          if [ -n "$TARGET_REPO" ]; then
+            ARGS="$ARGS --repo $TARGET_REPO"
+          fi
+          python scripts/sync_gitdiagram.py $ARGS
