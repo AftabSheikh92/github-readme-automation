@@ -159,3 +159,39 @@ def test_process_repository_falls_back_to_pr_on_403() -> None:
         res = sg.process_repository(client, repo, _cfg(), dry_run=False)
     assert res.status == "pr_created"
     assert res.action_url == "https://github.com/Alice/demo/pull/1"
+
+
+def test_generate_and_upgrade_preview():
+    repo = dict(name="demo", full_name="Alice/demo", owner={"login": "Alice"},
+                html_url="https://github.com/Alice/demo", private=False, size=1)
+    client = MagicMock(spec=sg.GitHubClient)
+    client.get_readme.return_value = None
+    budget = sg.GenerationBudget()
+    missing = (False, "HTTP 404")
+    with patch.object(sg, "verify_gitdiagram_image", return_value=missing) as verify, patch.object(sg.requests, "post") as post:
+        post.return_value.__enter__.return_value.iter_lines.return_value = [
+            b'data: {"status":"complete","diagram":"flowchart TD\\nA --> B"}'
+        ]
+        sg.process_repository(client, repo, _cfg(), True, budget)
+        post.assert_not_called()
+        sg.process_repository(client, repo, _cfg(), False, budget)
+        content = client.upsert_file.call_args.kwargs["content"]
+        assert "```mermaid\nflowchart TD\nA --> B" in content
+        client.get_readme.return_value = ("README.md", "sha", content)
+        sg.process_repository(client, repo, _cfg(), False, budget)
+        client.upsert_file.assert_called_once()
+        verify.return_value = (True, "OK")
+        sg.process_repository(client, repo, _cfg(), False, budget)
+        assert "diagram.png" in client.upsert_file.call_args.kwargs["content"]
+        post.assert_called_once()
+
+
+def test_generation_stops_on_rate_limit():
+    budget = sg.GenerationBudget()
+    with patch.object(sg.requests, "post") as post:
+        response = post.return_value.__enter__.return_value
+        response.status_code = 429
+        response.raise_for_status.side_effect = sg.requests.HTTPError()
+        for name in ("one", "two"):
+            assert not sg.generate_diagram("Alice", name, _cfg(), budget)
+        post.assert_called_once()

@@ -410,7 +410,7 @@ def verify_gitdiagram_image(owner: str, repo: str, cfg: Config) -> tuple[bool, s
         return False, f"GitDiagram diagram not generated yet (HTTP {resp.status_code})"
 
     content_type = resp.headers.get("Content-Type", "").lower()
-    if not content_type.startswith("image/"):
+    if content_type.split(";")[0].strip() != "image/png":
         return False, f"Unexpected Content-Type from GitDiagram: {content_type or 'none'}"
 
     if not resp.content or (
@@ -419,6 +419,43 @@ def verify_gitdiagram_image(owner: str, repo: str, cfg: Config) -> tuple[bool, s
         return False, "GitDiagram returned empty or invalid PNG payload"
 
     return True, "OK"
+
+
+@dataclass
+class GenerationBudget:
+    remaining: int = 3
+
+
+def generate_diagram(owner: str, name: str, cfg: Config, budget: GenerationBudget) -> str:
+    """Consume GitDiagram's public event stream without forwarding GitHub credentials."""
+    if budget.remaining <= 0:
+        return ""
+    budget.remaining -= 1
+    try:
+        with requests.post(
+            f"{cfg.base_url}/api/generate/stream",
+            json={"username": owner, "repo": name},
+            timeout=(10, 120), stream=True, allow_redirects=False,
+        ) as response:
+            if response.status_code == 429:
+                budget.remaining = 0
+            response.raise_for_status()
+            for line in response.iter_lines():
+                if not line.startswith(b"data:"):
+                    continue
+                event = json.loads(line[5:])
+                if event.get("status") == "complete":
+                    diagram = event.get("diagram") or ""
+                    if (diagram.startswith(("flowchart ", "graph "))
+                            and "```" not in diagram and "~~~" not in diagram
+                            and cfg.end_marker not in diagram and cfg.start_marker not in diagram):
+                        return diagram.strip()
+                if event.get("status") == "error":
+                    LOGGER.warning("Generation failed for %s: %s", name, event.get("errorCode"))
+                    break
+    except (requests.RequestException, ValueError) as exc:
+        LOGGER.warning("Generation failed for %s: %s", name, exc)
+    return ""
 
 
 def check_skip_reason(repo: dict[str, Any], cfg: Config) -> str | None:
@@ -569,6 +606,7 @@ def process_repository(
     repo_data: dict[str, Any],
     cfg: Config,
     dry_run: bool,
+    budget: GenerationBudget | None = None,
 ) -> RepoResult:
     """Evaluate and optionally update a single GitHub repository."""
     owner = str(repo_data["owner"]["login"])
@@ -648,15 +686,31 @@ def process_repository(
     if cfg.verify_diagram_image:
         ok, img_reason = verify_gitdiagram_image(owner, name, cfg)
         if not ok:
-            return RepoResult(
-                name=name,
-                full_name=full_name,
-                repo_url=repo_url,
-                gitdiagram_url=gitdiagram_url,
-                default_branch=default_branch,
-                status="pending",
-                reason=img_reason,
-            )
+            managed = (readme_content or "").partition(cfg.start_marker)[2].partition(cfg.end_marker)[0]
+            has_inline = "```mermaid" in managed
+            diagram = ""
+            if ("HTTP 404" in img_reason and not dry_run and budget is not None
+                    and not repo_data.get("private", True)
+                    and repo_data.get("visibility", "public") == "public"
+                    and not has_inline):
+                diagram = generate_diagram(owner, name, cfg, budget)
+                if diagram:
+                    ok, img_reason = verify_gitdiagram_image(owner, name, cfg)
+            if not ok and diagram:
+                block = build_gitdiagram_block(owner, name, cfg)
+                inline = (
+                    f"{cfg.start_marker}\n{cfg.heading}\n\n"
+                    f"```mermaid\n{diagram}\n```\n\n"
+                    f"[Open in GitDiagram]({gitdiagram_url})\n{cfg.end_marker}"
+                )
+                new_content = new_content.replace(block, inline, 1)
+            elif not ok:
+                return RepoResult(
+                    name=name, full_name=full_name, repo_url=repo_url,
+                    gitdiagram_url=gitdiagram_url, default_branch=default_branch,
+                    status="already_configured" if has_inline else "pending",
+                    reason=img_reason,
+                )
 
     if dry_run:
         return RepoResult(
@@ -885,8 +939,12 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
     results: list[RepoResult] = []
-    for repo_data in sorted(repos, key=lambda r: r["full_name"].lower()):
-        res = process_repository(client, repo_data, cfg, dry_run=args.dry_run)
+    budget = GenerationBudget()
+    # Rotate the first candidate so one unsupported project cannot block the queue.
+    repos.sort(key=lambda r: r["full_name"].lower())
+    offset = int(time.time() // 21600) % max(1, len(repos))
+    for repo_data in repos[offset:] + repos[:offset]:
+        res = process_repository(client, repo_data, cfg, dry_run=args.dry_run, budget=budget)
         LOGGER.info(
             "Processed %s -> status=%s reason=%s",
             res.full_name,

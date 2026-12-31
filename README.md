@@ -58,13 +58,13 @@ To grant cross-repository access securely:
 
 ## Configuration (`config.yml`)
 
-- `gitdiagram.verify_diagram_image`: When `true` (default), verifies `diagram.png` returns HTTP `200` and `image/png` before editing any README.
+- `gitdiagram.verify_diagram_image`: When `true` (default), verifies `diagram.png` returns HTTP `200` and `image/png` before embedding the image.
 - `exclusions.repositories`: List of repository names (`my-repo`) or full names (`owner/my-repo`) to skip.
 - `exclusions.patterns`: Regex patterns matched against repository names.
 
 ## Troubleshooting
 
-- **Repository marked `pending`**: `https://gitdiagram.com/OWNER/REPO/diagram.png` returned `404`. Visit `https://gitdiagram.com/OWNER/REPO` once in your browser to generate the initial diagram; the next scheduled run will automatically embed it.
+- **Missing preview** — Live runs request generation for up to three eligible public repositories per run, stopping on HTTP 429. If the PNG is delayed, GitHub renders the returned Mermaid diagram until a later sync verifies the PNG. Pending repositories retry automatically. Dry runs never trigger generation.
 - **403 / Permission errors**: Verify `GH_AUTOMATION_TOKEN` has `Contents: Read and write` and `Pull requests: Read and write` permissions and has not expired.
 - **Rate limits**: The client automatically backs off on `429` and `403` rate-limit responses.
 
