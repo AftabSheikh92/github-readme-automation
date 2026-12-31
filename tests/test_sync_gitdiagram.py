@@ -195,3 +195,27 @@ def test_generation_stops_on_rate_limit():
         for name in ("one", "two"):
             assert not sg.generate_diagram("Alice", name, _cfg(), budget)
         post.assert_called_once()
+
+
+def test_refresh_changes_and_loop_prevention():
+    import refresh
+    client = MagicMock(spec=sg.GitHubClient)
+    repo = dict(full_name="AftabSheikh92/demo", default_branch="main",
+                size=2, private=False, visibility="public")
+    tree = {"tree": [{"path": "app.py", "mode": "100644", "type": "blob", "sha": "a"}]}
+    client.request.return_value.json.return_value = tree
+    client.get_readme.return_value = ("README.md", "sha", "# Demo\n")
+    with patch.object(sg, "generate_diagram", return_value="flowchart TD\nA --> B") as gen:
+        refresh.refresh(client, repo, _cfg(), sg.GenerationBudget())
+        updated = client.upsert_file.call_args.args[3]
+        assert "A --> B" in updated
+        client.get_readme.return_value = ("README.md", "new", updated)
+        tree["tree"].append(dict(tree["tree"][0], path="README.md"))
+        refresh.refresh(client, repo, _cfg(), sg.GenerationBudget())
+        gen.assert_called_once()
+        tree["tree"][0]["sha"] = "b"
+        refresh.refresh(client, repo, _cfg(), sg.GenerationBudget())
+        assert gen.call_count == 2
+        assert client.upsert_file.call_args.args[3].count("GITDIAGRAM:START") == 1
+        refresh.refresh(client, dict(repo, private=True), _cfg(), sg.GenerationBudget())
+        assert gen.call_count == 2

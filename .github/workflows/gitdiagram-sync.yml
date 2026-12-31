@@ -48,11 +48,10 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
           TARGET_REPO: ${{ inputs.target_repo }}
         run: |
-          ARGS="--config config.yml --summary-md $GITHUB_STEP_SUMMARY"
           if [ "$DRY_RUN" = "true" ]; then
-            ARGS="$ARGS --dry-run"
+            args=(--dry-run --summary-md "$GITHUB_STEP_SUMMARY")
+            if [ -n "$TARGET_REPO" ]; then args+=(--repo "$TARGET_REPO"); fi
+            python scripts/sync_gitdiagram.py "${args[@]}"
+          else
+            python scripts/refresh.py
           fi
-          if [ -n "$TARGET_REPO" ]; then
-            ARGS="$ARGS --repo $TARGET_REPO"
-          fi
-          python scripts/sync_gitdiagram.py $ARGS
